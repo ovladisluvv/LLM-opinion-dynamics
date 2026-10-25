@@ -19,7 +19,7 @@ textual opinions into numeric scores with a separate judge model, and compares t
 * **Friedkin-Johnsen** - `x(t + 1) = Λ W x(t) + (I - Λ) x(0)`, stops at stationarity ($\max_i |x_i(t + 1) - x_i(t)| \leqslant \varepsilon$)
   * LLM agents are also reminded of their initial opinion and how strongly they are anchored to it
 * The LLM simulation stops on the same criterion as the chosen model, and the model starts from the judge's step-0 scores
-* New models are added by subclassing `MathModel` and registering it in `math_models/factory.py`
+* New models are added by subclassing `MathModel` and adding an explicit branch with parameter checks to `create_math_model()` in `math_models/factory.py`
 
 ### Results
 * MAE and RMSE between the LLM and model trajectories, spread, variance, convergence steps
@@ -79,11 +79,25 @@ python main.py --env <path.env>     # a different .env file
 ```
 
 Results are saved to `results/<experiment_name>_<timestamp>/run_NNN/`
+If the experiment directory already exists, a suffix such as `_001` or `_002`
+is added before any runs start. Earlier experiment files are preserved.
 
 The mathematical models also run on their own, without any API:
 ```bash
 python -m math_models.degroot
 python -m math_models.friedkin_johnsen
+```
+
+For Python callers, use `DegrootModel(W).simulate(x0, max_steps)` or
+`FriedkinJohnsenModel(W, susceptibility).simulate(x0, max_steps)`.
+Individual updates use `model.step(current_opinions, initial_opinions)`;
+DeGroot ignores the initial vector, while Friedkin–Johnsen uses it as its anchor.
+The former standalone `degroot_step`, `friedkin_johnsen_step`, `simulate_degroot`
+and `simulate_friedkin_johnsen` functions have been removed in favor of this class API.
+
+Offline regression checks (no provider credentials needed):
+```bash
+python -m unittest discover -s tests -v
 ```
 
 ## Requirements
