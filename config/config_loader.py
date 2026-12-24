@@ -95,7 +95,8 @@ class ExperimentConfig:
         max_retries: int = 2,
         retry_delay: float = 1.0,
         results_dir: str = "results",
-        experiment_name: str = "experiment"
+        experiment_name: str = "experiment",
+        stop_on_convergence: bool = True
     ):
         if not thesis or not thesis.strip():
             raise ValueError("thesis has to be a non-empty string")
@@ -115,6 +116,9 @@ class ExperimentConfig:
 
         if max_steps < 1:
             raise ValueError("max_steps has to be at least 1")
+
+        if not isinstance(stop_on_convergence, bool):
+            raise ValueError("stop_on_convergence must be a boolean")
 
         if convergence_epsilon < 0:
             raise ValueError("convergence_epsilon has to be non-negative")
@@ -137,6 +141,7 @@ class ExperimentConfig:
         self.math_model_name = math_model_name
         self.math_model_params = math_model_params
         self.math_model_epsilon = math_model_epsilon if math_model_epsilon is not None else convergence_epsilon
+        self.stop_on_convergence = stop_on_convergence
         self.max_steps = max_steps
         self.convergence_epsilon = convergence_epsilon
         self.random_seed = random_seed
@@ -163,6 +168,7 @@ class ExperimentConfig:
                 "epsilon": self.math_model_epsilon,
             },
             "max_steps": self.max_steps,
+            "stop_on_convergence": self.stop_on_convergence,
             "convergence_epsilon": self.convergence_epsilon,
             "random_seed": self.random_seed,
             "num_runs": self.num_runs,
@@ -314,7 +320,7 @@ def load_experiment_config(path: str | Path) -> ExperimentConfig:
         data,
         allowed={
             "thesis", "weights", "math_model_name", "math_model_params", "math_model_epsilon",
-            "max_steps", "convergence_epsilon", "random_seed", "num_runs", "request_timeout",
+            "max_steps", "stop_on_convergence", "convergence_epsilon", "random_seed", "num_runs", "request_timeout",
             "max_retries", "retry_delay", "results_dir", "experiment_name",
         },
         required={"thesis", "weights"},
@@ -322,23 +328,10 @@ def load_experiment_config(path: str | Path) -> ExperimentConfig:
     )
     try:
         return ExperimentConfig(
-            thesis=data["thesis"],
             agents=agents,
-            weights=data["weights"],
             participant_llm=participant_llm,
             judge_llm=judge_llm,
-            math_model_name=data.get("math_model_name", "degroot"),
-            math_model_params=data.get("math_model_params"),
-            math_model_epsilon=data.get("math_model_epsilon"),
-            max_steps=data.get("max_steps", 10),
-            convergence_epsilon=data.get("convergence_epsilon", 0.03),
-            random_seed=data.get("random_seed", 0),
-            num_runs=data.get("num_runs", 1),
-            request_timeout=data.get("request_timeout", 60.0),
-            max_retries=data.get("max_retries", 2),
-            retry_delay=data.get("retry_delay", 1.0),
-            results_dir=data.get("results_dir", "results"),
-            experiment_name=data.get("experiment_name", "experiment"),
+            **data,
         )
     except TypeError as error:
         raise ValueError(f"Invalid experiment config field: {error}")

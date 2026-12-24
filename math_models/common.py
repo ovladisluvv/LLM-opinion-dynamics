@@ -107,11 +107,11 @@ class MathModel(ABC):
 
     @abstractmethod
     def step(self, opinions: np.ndarray, initial_opinions: np.ndarray) -> np.ndarray:
-        """Return one update; initial_opinions anchors FJ and is ignored by DeGroot"""
+        """Return one update, initial_opinions anchors FJ and is ignored by DeGroot"""
 
     @abstractmethod
     def check_stop(self, previous: np.ndarray | None, current: np.ndarray, eps: float) -> bool:
-        """Check stopping; previous is None initially and is ignored by consensus rules"""
+        """Check stopping, previous is None initially and is ignored by consensus rules"""
 
     def participant_prompt_fields(self, agent_index: int, agent) -> dict[str, str]:
         """Model-specific placeholders for the participant prompt block. Empty by default"""
@@ -125,8 +125,14 @@ class MathModel(ABC):
         """Model parameters as JSON-serializable values"""
         return {}
 
-    def simulate(self, initial_opinions: np.ndarray, max_steps: int, eps: float = 1e-6) -> TrajectoryResult:
-        """Run the model from the initial opinions until the stopping criterion holds or max_steps is reached"""
+    def simulate(
+        self,
+        initial_opinions: np.ndarray,
+        max_steps: int,
+        eps: float = 1e-6,
+        stop_on_convergence: bool = True,
+    ) -> TrajectoryResult:
+        """Record first convergence, optionally continuing through max_steps"""
         if max_steps < 0:
             raise ValueError("Maximum number of steps has to be non-negative")
 
@@ -138,24 +144,21 @@ class MathModel(ABC):
 
         result = TrajectoryResult()
         current = initial_opinions.copy()
-        result.trajectory.append(current.copy())
+        previous = None
 
-        if self.check_stop(None, current, eps):
-            result.converged = True
-            result.convergence_step = 0
+        for step in range(max_steps + 1):
+            if step > 0:
+                previous = current
+                current = self.step(previous, initial_opinions)
 
-            return result
-
-        for step in range(1, max_steps + 1):
-            previous = current
-            current = self.step(previous, initial_opinions)
             result.trajectory.append(current.copy())
             result.total_steps = step
 
-            if self.check_stop(previous, current, eps):
+            if not result.converged and self.check_stop(previous, current, eps):
                 result.converged = True
                 result.convergence_step = step
 
-                return result
+                if stop_on_convergence:
+                    break
 
         return result

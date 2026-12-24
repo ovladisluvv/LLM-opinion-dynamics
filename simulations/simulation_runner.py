@@ -32,7 +32,8 @@ class SimulationRunner:
         logger: Logger,
         math_model: MathModel,
         max_steps: int = 10,
-        eps: float = 0.03
+        eps: float = 0.03,
+        stop_on_convergence: bool = True,
     ):
         if max_steps < 0:
             raise ValueError("max_steps has to be non-negative")
@@ -51,6 +52,7 @@ class SimulationRunner:
         self.math_model = math_model
         self.max_steps = max_steps
         self.eps = eps
+        self.stop_on_convergence = stop_on_convergence
 
         self.validate_participant_agents()
 
@@ -73,7 +75,7 @@ class SimulationRunner:
                 raise ValueError(f"Participant agent key does not match its internal agent_id: key={agent_id}, participant_agent.agent_id={participant_agent.agent_id}")
 
     def run(self) -> SimulationResult:
-        """Run the simulation until convergence or max_steps is reached"""
+        """Record first convergence, optionally continuing through max_steps"""
         self.evaluate_initial_scores()
 
         result = SimulationResult(
@@ -81,26 +83,23 @@ class SimulationRunner:
             text_trajectory=[],
             agent_ids=[agent.agent_id for agent in self.network.agents],
         )
-        result.add_trajectory_step(self.network)
 
-        if self.check_stop(previous_scores=None):
-            result.converged = True
-            result.convergence_step = 0
-            result.total_steps = 0
-            return result
+        previous_scores = None
 
-        for step in range(1, self.max_steps + 1):
-            previous_scores = self.current_scores()
-            self.run_step(step)
+        for step in range(self.max_steps + 1):
+            if step > 0:
+                previous_scores = self.current_scores()
+                self.run_step(step)
 
             result.total_steps = step
             result.add_trajectory_step(self.network)
 
-            if self.check_stop(previous_scores):
+            if not result.converged and self.check_stop(previous_scores):
                 result.converged = True
                 result.convergence_step = step
 
-                return result
+                if self.stop_on_convergence:
+                    break
 
         return result
 
