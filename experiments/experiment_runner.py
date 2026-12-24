@@ -155,9 +155,10 @@ def run_single(
     config_path: str | Path,
     experiment_id: str,
     run_index: int,
-    agent_prompt_builder: AgentPromptBuilder
+    agent_prompt_builder: AgentPromptBuilder,
+    trajectories: list | None = None,
 ) -> dict:
-    """Execute one independent run: LLM simulation, math-model baseline, comparison, and saving"""
+    """Run and save one experiment trial, optionally collecting its scores for aggregation"""
     run_id = f"run_{run_index:03d}"
     run_seed = config.random_seed + run_index
 
@@ -180,12 +181,18 @@ def run_single(
         math_model=math_model,
         max_steps=config.max_steps,
         eps=config.convergence_epsilon,
+        stop_on_convergence=config.stop_on_convergence,
     )
 
     llm_result = runner.run()
 
     initial_scores = np.asarray(llm_result.score_trajectory[0], dtype=float)
-    math_result = math_model.simulate(initial_scores, max_steps=config.max_steps, eps=config.math_model_epsilon)
+    math_result = math_model.simulate(
+        initial_scores,
+        max_steps=config.max_steps,
+        eps=config.math_model_epsilon,
+        stop_on_convergence=config.stop_on_convergence,
+    )
 
     metrics = compare_trajectories(llm_result, math_result)
     prompt_hash = prompt_config_hash(agent_prompt_builder.config_path)
@@ -221,6 +228,8 @@ def run_single(
           f"(converged={math_result.converged}), "
           f"MAE={metrics['mae']:.4f}, results in {run_dir}")
 
+    if trajectories is not None:
+        trajectories.append(llm_result.score_trajectory)
     return metrics
 
 
@@ -245,6 +254,7 @@ def run_experiment(config_path: str | Path, env_path: str | Path = ".env") -> Ex
     print(f"Participant model: {config.participant_llm.provider}/{config.participant_llm.model}, judge model: {config.judge_llm.provider}/{config.judge_llm.model}")
 
     run_metrics = []
+    trajectories = None if config.stop_on_convergence else []
     failed_runs = []
     for run_index in range(config.num_runs):
         run_id = f"run_{run_index:03d}"
@@ -256,6 +266,7 @@ def run_experiment(config_path: str | Path, env_path: str | Path = ".env") -> Ex
                 experiment_id=experiment_id,
                 run_index=run_index,
                 agent_prompt_builder=agent_prompt_builder,
+                trajectories=trajectories,
             )
         except (ValueError, LLMClientError) as error:
             failed_runs.append(run_id)
@@ -266,7 +277,7 @@ def run_experiment(config_path: str | Path, env_path: str | Path = ".env") -> Ex
 
         run_metrics.append(metrics)
 
-    summary: dict[str, Any] = aggregate_run_metrics(run_metrics) if run_metrics else {"num_runs": 0}
+    summary: dict[str, Any] = aggregate_run_metrics(run_metrics, trajectories) if run_metrics else {"num_runs": 0}
     summary["failed_runs"] = failed_runs
     save_json(experiment_dir / "summary.json", summary)
 
