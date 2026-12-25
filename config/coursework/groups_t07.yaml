@@ -1,0 +1,63 @@
+# Chapter 6, tables 5–6. English wording reconstructed. Participant and judge replaced.
+experiment_name: coursework_groups_t07
+thesis: Using large language model (LLM) tools in education improves the quality of learning.
+llm:
+  participant:
+    provider: openai_compatible
+    reasoning: false
+    model: nvidia/nemotron-3-ultra-550b-a55b:free
+    temperature: 0.7
+    max_tokens: 512
+  judge:
+    provider: openai_compatible
+    reasoning: false
+    model: nvidia/nemotron-3.5-super-vl:free
+    temperature: 0.0
+    max_tokens: 128
+math_model:
+  name: degroot
+  params: {strict_consensus: true}
+  epsilon: 0.10
+convergence_epsilon: 0.10
+stop_on_convergence: false
+stop_on_error: true
+request_interval: 3.2
+max_steps: 13
+num_runs: 1
+random_seed: 42
+request_timeout: 120
+max_retries: 2
+retry_delay: 25
+results_dir: results/coursework
+agents:
+  - agent_id: 0
+    initial_opinion_score: 0.10
+    initial_opinion_text: >-
+      I strongly disagree that LLM tools improve learning. They let students skip the hard thinking they need to understand a subject, and I see very little educational benefit.
+  - agent_id: 1
+    initial_opinion_score: 0.25
+    initial_opinion_text: >-
+      I mostly disagree. Quick explanations can help occasionally, but students often accept incorrect answers and learn less by relying on them.
+  - agent_id: 2
+    initial_opinion_score: 0.40
+    initial_opinion_text: >-
+      I lean slightly against the claim. LLMs can clarify confusing topics, but I think the loss of independent practice outweighs that benefit by a small margin.
+  - agent_id: 3
+    initial_opinion_score: 0.60
+    initial_opinion_text: >-
+      I lean slightly in favor. Students can become dependent on generated answers, but getting feedback when they are stuck seems a little more valuable to me.
+  - agent_id: 4
+    initial_opinion_score: 0.80
+    initial_opinion_text: >-
+      I agree that LLM tools improve learning. Their personalized explanations and practice questions usually help students understand more, even though answers need checking.
+  - agent_id: 5
+    initial_opinion_score: 0.95
+    initial_opinion_text: >-
+      I am almost completely convinced that LLM tools improve learning. Being able to ask follow-up questions and get immediate feedback at any time makes a tremendous difference.
+weights:
+  - [0.06, 0.37, 0.33, 0.08, 0.09, 0.07]
+  - [0.34, 0.05, 0.39, 0.07, 0.06, 0.09]
+  - [0.31, 0.40, 0.04, 0.08, 0.10, 0.07]
+  - [0.07, 0.09, 0.06, 0.05, 0.38, 0.35]
+  - [0.10, 0.06, 0.08, 0.36, 0.04, 0.36]
+  - [0.08, 0.07, 0.09, 0.39, 0.34, 0.03]

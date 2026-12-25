@@ -1,8 +1,10 @@
+from math import isfinite
 from pathlib import Path
 import numpy as np
 import yaml
 
 from agents import DEFAULT_PROVIDER, GenerationParams, get_provider_spec
+from agents.llm_client import is_number
 from math_models import create_math_model, validate_weights
 
 # YAML keys whose name contains one of these fragments has to stay in .env
@@ -48,7 +50,8 @@ class LLMRoleConfig:
         model: str,
         provider: str = DEFAULT_PROVIDER,
         temperature: float = 0.2,
-        max_tokens: int | None = None
+        max_tokens: int | None = None,
+        reasoning: bool | None = None,
     ):
         if not model or not str(model).strip():
             raise ValueError("LLM role has to specify a non-empty model name")
@@ -59,12 +62,13 @@ class LLMRoleConfig:
         self.provider = provider
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.reasoning = reasoning
 
-        # validates temperature and max_tokens
+        # Validate generation parameters before starting a run.
         self.generation_params(seed=None)
 
     def generation_params(self, seed: int | None) -> GenerationParams:
-        return GenerationParams(temperature=self.temperature, max_tokens=self.max_tokens, seed=seed)
+        return GenerationParams(self.temperature, self.max_tokens, seed=seed, reasoning=self.reasoning)
 
     def to_dict(self) -> dict:
         return {
@@ -72,6 +76,7 @@ class LLMRoleConfig:
             "model": self.model,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
+            "reasoning": self.reasoning,
         }
 
 
@@ -96,7 +101,9 @@ class ExperimentConfig:
         retry_delay: float = 1.0,
         results_dir: str = "results",
         experiment_name: str = "experiment",
-        stop_on_convergence: bool = True
+        stop_on_convergence: bool = True,
+        request_interval: float = 0,
+        stop_on_error: bool = False,
     ):
         if not thesis or not thesis.strip():
             raise ValueError("thesis has to be a non-empty string")
@@ -120,6 +127,12 @@ class ExperimentConfig:
         if not isinstance(stop_on_convergence, bool):
             raise ValueError("stop_on_convergence must be a boolean")
 
+        if not isinstance(stop_on_error, bool):
+            raise ValueError("stop_on_error must be a boolean")
+
+        if not is_number(request_interval) or not isfinite(request_interval) or request_interval < 0:
+            raise ValueError("request_interval must be finite and non-negative")
+
         if convergence_epsilon < 0:
             raise ValueError("convergence_epsilon has to be non-negative")
 
@@ -142,6 +155,8 @@ class ExperimentConfig:
         self.math_model_params = math_model_params
         self.math_model_epsilon = math_model_epsilon if math_model_epsilon is not None else convergence_epsilon
         self.stop_on_convergence = stop_on_convergence
+        self.stop_on_error = stop_on_error
+        self.request_interval = request_interval
         self.max_steps = max_steps
         self.convergence_epsilon = convergence_epsilon
         self.random_seed = random_seed
@@ -169,6 +184,8 @@ class ExperimentConfig:
             },
             "max_steps": self.max_steps,
             "stop_on_convergence": self.stop_on_convergence,
+            "stop_on_error": self.stop_on_error,
+            "request_interval": self.request_interval,
             "convergence_epsilon": self.convergence_epsilon,
             "random_seed": self.random_seed,
             "num_runs": self.num_runs,
@@ -218,7 +235,7 @@ def parse_llm_role(raw_llm: dict, role: str, default_temperature: float) -> LLMR
 
     validate_config_fields(
         raw_role,
-        allowed={"model", "provider", "temperature", "max_tokens"},
+        allowed={"model", "provider", "temperature", "max_tokens", "reasoning"},
         required={"model"},
         section=f"llm.{role}",
     )
@@ -229,6 +246,7 @@ def parse_llm_role(raw_llm: dict, role: str, default_temperature: float) -> LLMR
             provider=raw_role.get("provider", DEFAULT_PROVIDER),
             temperature=raw_role.get("temperature", default_temperature),
             max_tokens=raw_role.get("max_tokens"),
+            reasoning=raw_role.get("reasoning"),
         )
     except TypeError as error:
         raise ValueError(f"Invalid llm.{role} field: {error}")
@@ -269,11 +287,15 @@ def load_experiment_config(path: str | Path) -> ExperimentConfig:
         raise ValueError(f"Experiment config file not found: {path}")
 
     with path.open("r", encoding="utf-8") as file:
-        data = yaml.safe_load(file)
+        return parse_experiment_config(yaml.safe_load(file))
 
+
+def parse_experiment_config(data: dict) -> ExperimentConfig:
+    """Validate a loaded experiment without modifying the input mapping."""
     if not isinstance(data, dict):
         raise ValueError(f"Experiment config has to be a YAML mapping. Got: {type(data).__name__}")
 
+    data = data.copy()
     secret_keys = find_secret_keys(data)
     if secret_keys:
         raise ValueError(f"Tokens and API keys belong in .env, not in the experiment config. Remove keys: {secret_keys}")
@@ -321,7 +343,7 @@ def load_experiment_config(path: str | Path) -> ExperimentConfig:
         allowed={
             "thesis", "weights", "math_model_name", "math_model_params", "math_model_epsilon",
             "max_steps", "stop_on_convergence", "convergence_epsilon", "random_seed", "num_runs", "request_timeout",
-            "max_retries", "retry_delay", "results_dir", "experiment_name",
+            "max_retries", "retry_delay", "request_interval", "stop_on_error", "results_dir", "experiment_name",
         },
         required={"thesis", "weights"},
         section="experiment",

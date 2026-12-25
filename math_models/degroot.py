@@ -7,15 +7,24 @@ class DegrootModel(MathModel):
     """
     DeGroot model. The update rule is:
         x(t + 1) = W @ x(t)
-    The run stops when the opinions reach consensus (spread at most eps)
+    Consensus requires spread below eps by default.
     """
     name = "degroot"
+
+    def __init__(self, weights: np.ndarray, strict_consensus: bool = True):
+        super().__init__(weights)
+        if not isinstance(strict_consensus, bool):
+            raise ValueError("strict_consensus must be a boolean")
+        self.strict_consensus = strict_consensus
+
+    def params(self) -> dict:
+        return {"strict_consensus": self.strict_consensus}
 
     def step(self, opinions: np.ndarray, initial_opinions: np.ndarray) -> np.ndarray:
         return self.weights @ opinions
 
     def check_stop(self, previous: np.ndarray | None, current: np.ndarray, eps: float) -> bool:
-        return has_consensus(current, eps)
+        return has_consensus(current, eps, strict=self.strict_consensus)
 
 
 if __name__ == "__main__":

@@ -9,9 +9,9 @@ def create_math_model(name: str, weights: np.ndarray, params: dict | None = None
     params = dict(params or {})
 
     if name == "degroot":
-        if params:
-            raise ValueError("DeGroot does not accept model parameters")
-        return DegrootModel(weights)
+        if set(params) - {"strict_consensus"}:
+            raise ValueError("DeGroot only accepts strict_consensus")
+        return DegrootModel(weights, **params)
 
     if name == "friedkin_johnsen":
         for parameter in params:

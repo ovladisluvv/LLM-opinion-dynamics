@@ -1,4 +1,5 @@
 import random
+import shutil
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ from agents import (
     ParticipantAgent,
     create_llm_client,
 )
+from agents.llm_client import RequestPacer
 from config import ExperimentConfig, LLMRoleConfig, load_experiment_config, AgentPromptBuilder
 from math_models import MathModel, TrajectoryResult, create_math_model
 from simulations import (
@@ -75,11 +77,14 @@ def build_client(config: ExperimentConfig, role: LLMRoleConfig):
 def build_agents(
     config: ExperimentConfig,
     run_seed: int,
-    agent_prompt_builder: AgentPromptBuilder
+    agent_prompt_builder: AgentPromptBuilder,
+    pacer: RequestPacer | None = None,
 ) -> tuple[dict[int, ParticipantAgent], JudgeAgent]:
     """Create participant agents and the judge agent with their own LLM clients"""
     participant_client = build_client(config, config.participant_llm)
     judge_client = build_client(config, config.judge_llm)
+    if config.request_interval:
+        participant_client.pacer = judge_client.pacer = pacer or RequestPacer(config.request_interval)
 
     participant_params = config.participant_llm.generation_params(seed=run_seed)
     judge_params = config.judge_llm.generation_params(seed=run_seed)
@@ -157,6 +162,8 @@ def run_single(
     run_index: int,
     agent_prompt_builder: AgentPromptBuilder,
     trajectories: list | None = None,
+    pacer: RequestPacer | None = None,
+    resume_from: Path | None = None,
 ) -> dict:
     """Run and save one experiment trial, optionally collecting its scores for aggregation"""
     run_id = f"run_{run_index:03d}"
@@ -169,7 +176,12 @@ def run_single(
     logger = Logger(path=run_dir / "events.csv", experiment_id=experiment_id, run_id=run_id)
 
     math_model = create_math_model(config.math_model_name, config.weights, config.math_model_params)
-    participant_agents, judge_agent = build_agents(config, run_seed, agent_prompt_builder)
+    participant_agents, judge_agent = build_agents(config, run_seed, agent_prompt_builder, pacer)
+    pending = None
+    if resume_from is not None:
+        from experiments.checkpoint import replay_events
+        pending = replay_events(resume_from / run_id, config, participant_agents, judge_agent)
+
     network = build_network(config)
 
     runner = SimulationRunner(
@@ -185,6 +197,8 @@ def run_single(
     )
 
     llm_result = runner.run()
+    if pending:
+        raise ValueError(f"Unused checkpoint responses in {run_id}")
 
     initial_scores = np.asarray(llm_result.score_trajectory[0], dtype=float)
     math_result = math_model.simulate(
@@ -233,27 +247,37 @@ def run_single(
     return metrics
 
 
-def run_experiment(config_path: str | Path, env_path: str | Path = ".env") -> ExperimentOutcome:
-    """
-    Run the full experiment described by the config file
-
-    A run that fails (invalid judge output, exhausted API retries) is recorded in its
-    run_status.json and in summary.json. The remaining runs still execute
-    """
+def run_experiment(
+    config_path: str | Path,
+    env_path: str | Path = ".env",
+    resume_from: str | Path | None = None,
+) -> ExperimentOutcome:
+    """Run in a fresh directory, optionally replaying a previous experiment's responses."""
     load_env_file(env_path)
 
+    config_path = Path(config_path)
     config = load_experiment_config(config_path)
     agent_prompt_builder = AgentPromptBuilder()
+    prompts = agent_prompt_builder.config_path
+    if resume_from is not None:
+        from experiments.checkpoint import validate_checkpoint
+        resume_from = Path(resume_from)
+        validate_checkpoint(resume_from, config_path, prompts)
 
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     experiment_id = f"{config.experiment_name}_{timestamp}"
     experiment_dir = create_experiment_dir(config.results_dir, experiment_id)
     experiment_id = str(Path(experiment_id).with_name(experiment_dir.name))
+    shutil.copyfile(config_path, experiment_dir / config_path.name)
+    shutil.copyfile(prompts, experiment_dir / prompts.name)
+    if resume_from is not None:
+        save_json(experiment_dir / "resumed_from.json", {"directory": str(resume_from.resolve())})
 
     print(f"Experiment {experiment_id}: {config.num_runs} run(s), {len(config.agents)} agents, max {config.max_steps} steps, math model: {config.math_model_name}")
     print(f"Participant model: {config.participant_llm.provider}/{config.participant_llm.model}, judge model: {config.judge_llm.provider}/{config.judge_llm.model}")
 
     run_metrics = []
+    pacer = RequestPacer(config.request_interval)
     trajectories = None if config.stop_on_convergence else []
     failed_runs = []
     for run_index in range(config.num_runs):
@@ -267,11 +291,15 @@ def run_experiment(config_path: str | Path, env_path: str | Path = ".env") -> Ex
                 run_index=run_index,
                 agent_prompt_builder=agent_prompt_builder,
                 trajectories=trajectories,
+                pacer=pacer,
+                resume_from=resume_from,
             )
         except (ValueError, LLMClientError) as error:
             failed_runs.append(run_id)
             save_run_status(experiment_dir / run_id, "failed", error=f"{type(error).__name__}: {error}")
             print(f"{run_id}: FAILED: {error}")
+            if config.stop_on_error:
+                break
             traceback.print_exc()
             continue
 
@@ -279,6 +307,7 @@ def run_experiment(config_path: str | Path, env_path: str | Path = ".env") -> Ex
 
     summary: dict[str, Any] = aggregate_run_metrics(run_metrics, trajectories) if run_metrics else {"num_runs": 0}
     summary["failed_runs"] = failed_runs
+    summary["planned_runs"] = config.num_runs
     save_json(experiment_dir / "summary.json", summary)
 
     if run_metrics:

@@ -5,11 +5,40 @@ import time
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
+from email.utils import parsedate_to_datetime
 
 
 class LLMClientError(Exception):
-    """Raised when an LLM API call fails after all retries or returns an invalid payload"""
-    pass
+    def __init__(self, message: str, *, retryable: bool = True, retry_after: float = 0):
+        super().__init__(message)
+        self.retryable = retryable
+        self.retry_after = retry_after
+
+
+def retry_after_seconds(header: str | None) -> float:
+    """Retry-After can be a number of seconds or an HTTP date."""
+    if not header:
+        return 0
+    header = header.strip()
+    try:
+        if header.isdecimal():
+            return int(header)
+        return max(0, parsedate_to_datetime(header).timestamp() - time.time())
+    except (ValueError, TypeError, OverflowError, OSError):
+        return 0
+
+
+class RequestPacer:
+    """Space request starts across both roles in one serial experiment."""
+    def __init__(self, interval: float):
+        self.interval = interval
+        self.next_request = 0.0
+
+    def wait(self):
+        delay = self.next_request - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        self.next_request = time.monotonic() + self.interval
 
 
 def is_number(value) -> bool:
@@ -19,7 +48,8 @@ def is_number(value) -> bool:
 
 class GenerationParams:
     """Sampling parameters of one LLM call. Kept separate from the client so they can be swept per experiment"""
-    def __init__(self, temperature: float, max_tokens: int | None = None, seed: int | None = None, top_p: float | None = None):
+    def __init__(self, temperature: float, max_tokens: int | None = None, seed: int | None = None,
+                 top_p: float | None = None, reasoning: bool | None = None):
         if not is_number(temperature):
             raise ValueError(f"temperature has to be a number. Got: {temperature!r}")
 
@@ -32,6 +62,10 @@ class GenerationParams:
         if top_p is not None and (not is_number(top_p) or not 0.0 < top_p <= 1.0):
             raise ValueError(f"top_p has to be a number in (0, 1] when set. Got: {top_p!r}")
 
+        if reasoning is not None and not isinstance(reasoning, bool):
+            raise ValueError("reasoning must be a boolean when set")
+
+        self.reasoning = reasoning
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.seed = seed
@@ -109,6 +143,9 @@ class LLMClient(ABC):
         self.timeout = timeout
         self.max_retries = max_retries
         self.retry_delay = retry_delay
+        self.pacer: RequestPacer | None = None
+        self.last_usage = {}
+        self.last_provider = None
 
     @property
     def model_name(self) -> str:
@@ -119,13 +156,17 @@ class LLMClient(ABC):
         last_error = None
 
         for attempt in range(self.max_retries + 1):
+            if self.pacer is not None:
+                self.pacer.wait()
             try:
                 return self.send_request(prompt, params)
             except LLMClientError as error:
+                if not error.retryable:
+                    raise
                 last_error = error
 
                 if attempt < self.max_retries:
-                    time.sleep(self.retry_delay)
+                    time.sleep(max(self.retry_delay * 2**attempt, error.retry_after))
 
         raise LLMClientError(
             f"LLM request for model {self.settings.model_name} failed after {self.max_retries + 1} attempts. "
@@ -165,6 +206,9 @@ class OpenAICompatibleClient(LLMClient):
             if value is not None:
                 body[field] = value
 
+        if params.reasoning is not None:
+            body["reasoning"] = {"enabled": params.reasoning}
+
         return url, headers, body
 
     def send_request(self, prompt: str, params: GenerationParams) -> str:
@@ -175,21 +219,19 @@ class OpenAICompatibleClient(LLMClient):
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw_body = response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
-            details = self.read_error_body(error)
-            raise LLMClientError(f"HTTP {error.code} from {url}: {details}")
+            with error:
+                retry_after = retry_after_seconds(error.headers.get("Retry-After") if error.headers else None)
+            raise LLMClientError(
+                f"HTTP {error.code} for model {self.model_name}",
+                retryable=error.code in (408, 429, 500, 502, 503, 504),
+                retry_after=retry_after,
+            ) from None
         except urllib.error.URLError as error:
             raise LLMClientError(f"Network error for {url}: {error.reason}")
         except (TimeoutError, socket.timeout):
             raise LLMClientError(f"Request to {url} timed out after {self.timeout} seconds")
 
         return self.parse_body(raw_body)
-
-    @staticmethod
-    def read_error_body(error: urllib.error.HTTPError, limit: int = 500) -> str:
-        try:
-            return error.read().decode("utf-8", errors="replace")[:limit]
-        except Exception:
-            return error.reason if isinstance(error.reason, str) else ""
 
     def parse_body(self, raw_body: str) -> str:
         """Extract the assistant message text from a chat completions payload"""
@@ -201,11 +243,13 @@ class OpenAICompatibleClient(LLMClient):
         try:
             content = payload["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError):
-            raise LLMClientError(f"Unexpected API response structure: {raw_body[:500]}")
+            raise LLMClientError("Unexpected API response structure") from None
 
         if not isinstance(content, str):
             raise LLMClientError(f"API response content is not a string: {content!r}")
 
+        self.last_usage = payload.get("usage") or {}
+        self.last_provider = payload.get("provider")
         return content
 
 

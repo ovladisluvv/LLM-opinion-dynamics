@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from math import ulp
 
 import numpy as np
 
@@ -32,9 +33,14 @@ def validate_opinions(weights: np.ndarray, opinions: np.ndarray) -> None:
         raise ValueError("The size of the opinion vector has to match the weight matrix size")
 
 
-def has_consensus(opinions: np.ndarray, eps: float = 1e-6) -> bool:
-    """Consensus: the spread between the maximum and minimum opinion is at most eps"""
-    return np.ptp(opinions) <= eps
+def has_consensus(opinions: np.ndarray, eps: float = 1e-6, strict: bool = True) -> bool:
+    """Compare the spread with eps, allowing for rounding of the two endpoints."""
+    low, high = float(np.min(opinions)), float(np.max(opinions))
+    spread = high - low
+    # Subtracting nearby scores can lose precision relative to their difference.
+    if spread > 0 and eps > 0 and abs(spread - eps) <= max(ulp(low), ulp(high), ulp(eps)):
+        spread = eps
+    return spread < eps if strict else spread <= eps
 
 
 def has_converged(previous_opinions: np.ndarray, opinions: np.ndarray, eps: float = 1e-6) -> bool:
