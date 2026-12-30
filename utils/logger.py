@@ -65,7 +65,8 @@ class Logger:
 
         return ready_row
     
-    def format_value(self, value: Any) -> str:
+    @classmethod
+    def format_value(cls, value: Any) -> str:
         if value is None:
             return ""
 
@@ -73,14 +74,15 @@ class Logger:
             return f"{value:.4f}"
 
         if isinstance(value, list):
-            return "\n---\n".join(self.format_value(item) for item in value)
+            return "\n---\n".join(cls.format_value(item) for item in value)
 
         if isinstance(value, NeighborState):
-            return self.format_neighbor(value)
+            return cls.format_neighbor(value)
 
         return str(value)
     
-    def format_neighbor(self, neighbor: NeighborState) -> str:
+    @staticmethod
+    def format_neighbor(neighbor: NeighborState) -> str:
         score = "" if neighbor.current_opinion_score is None else f"{neighbor.current_opinion_score:.4f}"
         
         return (
