@@ -1,7 +1,6 @@
 import csv
 import hashlib
 import json
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 import numpy as np
@@ -53,7 +52,7 @@ def save_json(path: str | Path, data: dict) -> None:
 
 
 def save_config_snapshot(run_dir: Path, config_path: str | Path) -> None:
-    shutil.copyfile(config_path, run_dir / "config_snapshot.yaml")
+    (run_dir / "config_snapshot.yaml").write_bytes(Path(config_path).read_bytes())
 
 
 def save_score_trajectory_csv(path: str | Path, trajectory: list[list[float]], agent_ids: list[int]) -> None:
