@@ -12,11 +12,10 @@ from agents import (
     LLMClientError,
     LLMSettings,
     ParticipantAgent,
+    RequestPacer,
     create_llm_client,
 )
-from agents.llm_client import RequestPacer
 from config import ExperimentConfig, LLMRoleConfig, load_experiment_config, AgentPromptBuilder
-from experiments.checkpoint import replay_events, validate_checkpoint
 from math_models import MathModel, TrajectoryResult, create_math_model
 from simulations import (
     SimulationResult,
@@ -37,6 +36,7 @@ from utils import (
     save_math_trajectory,
     save_run_status,
 )
+from experiments.checkpoint import replay_events, validate_checkpoint
 
 
 class ExperimentOutcome:

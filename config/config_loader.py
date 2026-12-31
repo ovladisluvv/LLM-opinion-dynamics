@@ -3,8 +3,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from agents import DEFAULT_PROVIDER, GenerationParams, get_provider_spec
-from agents.llm_client import is_number
+from agents import DEFAULT_PROVIDER, GenerationParams, get_provider_spec, is_number
 from math_models import create_math_model
 
 
