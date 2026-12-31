@@ -1,4 +1,4 @@
-from config.config_loader import (
+from .config_loader import (
     AgentConfig,
     ExperimentConfig,
     LLMRoleConfig,
@@ -7,4 +7,4 @@ from config.config_loader import (
     parse_llm_role,
     parse_math_model,
 )
-from config.agent_prompt_builder import AgentPromptBuilder
+from .agent_prompt_builder import AgentPromptBuilder

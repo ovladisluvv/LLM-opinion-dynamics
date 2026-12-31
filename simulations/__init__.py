@@ -1,3 +1,3 @@
-from simulations.simulation_state import SimulationResult
-from simulations.simulation_runner import SimulationRunner
-from simulations.result_comparator import aggregate_run_metrics, compare_trajectories
+from .simulation_state import SimulationResult
+from .simulation_runner import SimulationRunner
+from .result_comparator import aggregate_run_metrics, compare_trajectories
